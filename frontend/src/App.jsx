@@ -5,8 +5,9 @@ import IssuerPage from './pages/IssuerPage';
 import StudentPage from './pages/StudentPage';
 import VerifyPage from './pages/VerifyPage';
 
-const CONTRACT_ADDRESS = "0xCfEB869F69431e42cdB54A4F4f105C19C080A601";
+const CONTRACT_ADDRESS = "0xCA0152Dad670895F1249351BA7fb857fb85f1dba";
 const CONTRACT_ABI = [
+  "function authorizeSelf()",
   "function issueCredential(address, string, string) returns (uint256)",
   "function revokeCredential(uint256)",
   "function reissueCredential(uint256, address, string, string) returns (uint256)",

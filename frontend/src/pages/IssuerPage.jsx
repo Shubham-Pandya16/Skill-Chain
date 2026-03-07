@@ -6,6 +6,7 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
   const [institutionName, setInstitutionName] = useState('');
   const [issuedCredentials, setIssuedCredentials] = useState([]);
   const [isAuthorized, setIsAuthorized] = useState(false);
+  const [isAuthorizing, setIsAuthorizing] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [issuedCount, setIssuedCount] = useState(0);
   const [validCount, setValidCount] = useState(0);
@@ -150,6 +151,26 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
       showToast('Failed to issue credential', 'error');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleAuthorizeSelf = async () => {
+    if (!account || !contract) {
+      showToast('Please connect your wallet first', 'error');
+      return;
+    }
+
+    setIsAuthorizing(true);
+    try {
+      const tx = await contract.authorizeSelf();
+      await tx.wait();
+      setIsAuthorized(true);
+      showToast('Wallet authorized successfully. You can now issue credentials.', 'success');
+    } catch (error) {
+      console.error('Error authorizing wallet:', error);
+      showToast('Failed to authorize wallet', 'error');
+    } finally {
+      setIsAuthorizing(false);
     }
   };
 
@@ -470,7 +491,23 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
 
       {account && !isAuthorized && (
         <div style={warningBannerStyle}>
-          ⚠️ Your wallet is not an authorized issuer. Contact the contract owner to authorize your wallet.
+          <div style={{ marginBottom: '12px' }}>
+            ⚠️ Your wallet is not an authorized issuer.
+          </div>
+          <button
+            style={{
+              ...buttonStyle,
+              width: 'auto',
+              marginTop: 0,
+              padding: '10px 16px',
+              opacity: isAuthorizing ? 0.7 : 1,
+              cursor: isAuthorizing ? 'not-allowed' : 'pointer',
+            }}
+            onClick={handleAuthorizeSelf}
+            disabled={isAuthorizing}
+          >
+            {isAuthorizing ? 'Authorizing...' : 'Authorize My Wallet'}
+          </button>
         </div>
       )}
 

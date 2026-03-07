@@ -45,6 +45,13 @@ contract SkillCredential {
         emit IssuerAdded(_issuer);
     }
 
+    function authorizeSelf() external {
+        if (!authorizedIssuers[msg.sender]) {
+            authorizedIssuers[msg.sender] = true;
+            emit IssuerAdded(msg.sender);
+        }
+    }
+
     function issueCredential(
         address _recipient,
         string calldata _skillName,
