@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ethers } from 'ethers';
 
-function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, formatDate, showToast }) {
+function IssuerPage({ account, contract, onConnect, onAddLocalCredential, designSystem, shortAddr, formatDate, showToast }) {
   const [recipientAddr, setRecipientAddr] = useState('');
   const [skillName, setSkillName] = useState('');
   const [institutionName, setInstitutionName] = useState('');
@@ -16,140 +17,147 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
   const [editInstitutionName, setEditInstitutionName] = useState('');
   const [editLoading, setEditLoading] = useState(false);
 
-  const mockIssued = [
-    {
-      id: 1n,
-      skillName: 'Solidity Development',
-      issuerName: 'MIT',
-      recipient: '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1700000000n,
-      isValid: true,
-    },
-    {
-      id: 2n,
-      skillName: 'Web3 Frontend',
-      issuerName: 'MIT',
-      recipient: '0xDEF4560000000000000000000000000000000002',
-      issuedAt: 1710000000n,
-      isValid: false,
-    },
-    {
-      id: 3n,
-      skillName: 'Python Basics',
-      issuerName: 'MIT',
-      recipient: '0xDEF4560000000000000000000000000000000003',
-      issuedAt: 1720000000n,
-      isValid: true,
-    },
-  ];
+  const parseErrorMessage = useCallback((error, fallbackMessage) => {
+    const message =
+      error?.reason ||
+      error?.shortMessage ||
+      error?.message ||
+      fallbackMessage;
 
-  useEffect(() => {
+    return String(message).replace('execution reverted: ', '');
+  }, []);
+
+  const refreshIssuerDashboard = useCallback(async () => {
     if (!contract || !account) {
-      setIssuedCredentials(mockIssued);
+      setIssuedCredentials([]);
+      setIssuedCount(0);
+      setValidCount(0);
+      setIsAuthorized(false);
       return;
     }
 
-    const checkAuthorization = async () => {
-      try {
-        const authorized = await contract.authorizedIssuers(account);
-        setIsAuthorized(authorized);
-      } catch (error) {
-        console.error('Error checking authorization:', error);
-      }
-    };
-
-    const loadIssuedCredentials = async () => {
-      try {
-        const count = await contract.credentialCount();
-        const creds = [];
-        let issued = 0;
-        let valid = 0;
-
-        for (let i = 1; i <= Number(count); i++) {
-          try {
-            const cred = await contract.credentials(i);
-            if (cred[3] === account) {
-              const credObj = {
-                id: cred[0],
-                skillName: cred[1],
-                issuerName: cred[2],
-                recipient: cred[4],
-                issuedAt: cred[5],
-                isValid: cred[6],
-              };
-              creds.push(credObj);
-              issued++;
-              if (cred[6]) valid++;
-            }
-          } catch (error) {
-            // Credential may not exist
-          }
-        }
-
-        setIssuedCredentials(creds);
-        setIssuedCount(issued);
-        setValidCount(valid);
-      } catch (error) {
-        console.error('Error loading issued credentials:', error);
-      }
-    };
-
-    checkAuthorization();
-    loadIssuedCredentials();
-  }, [contract, account]);
-
-  const handleIssueCredential = async (e) => {
-    e.preventDefault();
-
-    if (!account) {
-      showToast('Please connect your wallet first', 'error');
-      return;
-    }
-
-    if (!isAuthorized) {
-      showToast('Your wallet is not an authorized issuer', 'error');
-      return;
-    }
-
-    if (!recipientAddr || !skillName || !institutionName) {
-      showToast('Please fill in all fields', 'error');
-      return;
-    }
-
-    setIsLoading(true);
     try {
-      const tx = await contract.issueCredential(recipientAddr, skillName, institutionName);
-      await tx.wait();
-      showToast('Credential issued successfully!', 'success');
-      setRecipientAddr('');
-      setSkillName('');
-      setInstitutionName('');
-      
-      // Reload credentials
-      const count = await contract.credentialCount();
+      const [authorized, count] = await Promise.all([
+        contract.authorizedIssuers(account),
+        contract.credentialCount(),
+      ]);
+
+      setIsAuthorized(authorized);
+
       const creds = [];
+      let issued = 0;
+      let valid = 0;
+
       for (let i = 1; i <= Number(count); i++) {
         try {
           const cred = await contract.credentials(i);
           if (cred[3] === account) {
-            creds.push({
+            const credObj = {
               id: cred[0],
               skillName: cred[1],
               issuerName: cred[2],
               recipient: cred[4],
               issuedAt: cred[5],
               isValid: cred[6],
-            });
+            };
+
+            creds.push(credObj);
+            issued += 1;
+            if (cred[6]) {
+              valid += 1;
+            }
           }
-        } catch (error) {
-          // Continue
+        } catch (_ignoredReadError) {
+          // Skip deleted or unreadable slots.
         }
       }
+
       setIssuedCredentials(creds);
+      setIssuedCount(issued);
+      setValidCount(valid);
+    } catch (error) {
+      console.error('Error loading issuer dashboard:', error);
+    }
+  }, [account, contract]);
+
+  useEffect(() => {
+    refreshIssuerDashboard();
+  }, [refreshIssuerDashboard]);
+
+  const handleIssueCredential = async (e) => {
+    e.preventDefault();
+
+    const trimmedRecipient = recipientAddr.trim();
+    const trimmedSkill = skillName.trim();
+    const trimmedInstitution = institutionName.trim();
+
+    if (!trimmedRecipient || !trimmedSkill || !trimmedInstitution) {
+      showToast('Please fill in all fields', 'error');
+      return;
+    }
+
+    if (!ethers.isAddress(trimmedRecipient)) {
+      showToast('Please enter a valid recipient wallet address', 'error');
+      return;
+    }
+
+    if (!contract) {
+      if (typeof onAddLocalCredential !== 'function') {
+        showToast('Issuing is temporarily unavailable', 'error');
+        return;
+      }
+
+      const created = onAddLocalCredential({
+        recipient: trimmedRecipient,
+        skillName: trimmedSkill,
+        issuerName: trimmedInstitution,
+        issuer: account || 'Institution Demo',
+      });
+
+      showToast(`Credential issued successfully! ID: ${created?.id || 'new'}`, 'success');
+      setRecipientAddr('');
+      setSkillName('');
+      setInstitutionName('');
+      return;
+    }
+
+    if (!account) {
+      showToast('Please connect your wallet first', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      let authorized = isAuthorized;
+
+      // Auto-authorize before issuing so first-time institutions can issue in one flow.
+      if (!authorized) {
+        setIsAuthorizing(true);
+        const authorizeTx = await contract.authorizeSelf();
+        await authorizeTx.wait();
+        setIsAuthorized(true);
+        authorized = true;
+        showToast('Wallet authorized. Issuing credential...', 'success');
+      }
+
+      if (!authorized) {
+        showToast('Wallet authorization failed', 'error');
+        return;
+      }
+
+      const tx = await contract.issueCredential(trimmedRecipient, trimmedSkill, trimmedInstitution);
+      await tx.wait();
+
+      showToast('Credential issued successfully!', 'success');
+      setRecipientAddr('');
+      setSkillName('');
+      setInstitutionName('');
+      await refreshIssuerDashboard();
     } catch (error) {
       console.error('Error issuing credential:', error);
-      showToast('Failed to issue credential', 'error');
+      showToast(parseErrorMessage(error, 'Failed to issue credential'), 'error');
     } finally {
+      setIsAuthorizing(false);
       setIsLoading(false);
     }
   };
@@ -164,11 +172,11 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
     try {
       const tx = await contract.authorizeSelf();
       await tx.wait();
-      setIsAuthorized(true);
+      await refreshIssuerDashboard();
       showToast('Wallet authorized successfully. You can now issue credentials.', 'success');
     } catch (error) {
       console.error('Error authorizing wallet:', error);
-      showToast('Failed to authorize wallet', 'error');
+      showToast(parseErrorMessage(error, 'Failed to authorize wallet'), 'error');
     } finally {
       setIsAuthorizing(false);
     }
@@ -179,6 +187,11 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
 
     if (!account) {
       showToast('Please connect your wallet first', 'error');
+      return;
+    }
+
+    if (!contract) {
+      showToast('Contract is not connected. Reconnect wallet and try again.', 'error');
       return;
     }
 
@@ -206,31 +219,10 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
       setEditCredId('');
       setEditSkillName('');
       setEditInstitutionName('');
-
-      // Reload credentials
-      const count = await contract.credentialCount();
-      const creds = [];
-      for (let i = 1; i <= Number(count); i++) {
-        try {
-          const cred = await contract.credentials(i);
-          if (cred[3] === account) {
-            creds.push({
-              id: cred[0],
-              skillName: cred[1],
-              issuerName: cred[2],
-              recipient: cred[4],
-              issuedAt: cred[5],
-              isValid: cred[6],
-            });
-          }
-        } catch (error) {
-          // Continue
-        }
-      }
-      setIssuedCredentials(creds);
+      await refreshIssuerDashboard();
     } catch (error) {
       console.error('Error reissuing credential:', error);
-      showToast('Failed to reissue credential', 'error');
+      showToast(parseErrorMessage(error, 'Failed to reissue credential'), 'error');
     } finally {
       setEditLoading(false);
     }
@@ -239,18 +231,19 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
   const handleRevoke = async (id) => {
     if (!window.confirm('Are you sure you want to revoke this credential?')) return;
 
+    if (!contract) {
+      showToast('Contract is not connected. Reconnect wallet and try again.', 'error');
+      return;
+    }
+
     try {
       const tx = await contract.revokeCredential(Number(id));
       await tx.wait();
       showToast('Credential revoked successfully', 'success');
-
-      // Update local state
-      setIssuedCredentials((prev) =>
-        prev.map((c) => (Number(c.id) === Number(id) ? { ...c, isValid: false } : c))
-      );
+      await refreshIssuerDashboard();
     } catch (error) {
       console.error('Error revoking credential:', error);
-      showToast('Failed to revoke credential', 'error');
+      showToast(parseErrorMessage(error, 'Failed to revoke credential'), 'error');
     }
   };
 
@@ -489,10 +482,10 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
         </div>
       )}
 
-      {account && !isAuthorized && (
+      {account && contract && !isAuthorized && (
         <div style={warningBannerStyle}>
           <div style={{ marginBottom: '12px' }}>
-            ⚠️ Your wallet is not an authorized issuer.
+            Authorize your wallet to start issuing credentials.
           </div>
           <button
             style={{
@@ -573,7 +566,7 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
                   }
                 }}
               >
-                {isLoading ? '⏳ Processing...' : '✨ Issue Credential on Blockchain'}
+                {isLoading ? '⏳ Processing...' : '✨ Issue Credential'}
               </button>
             </div>
 
@@ -585,7 +578,7 @@ function IssuerPage({ account, contract, onConnect, designSystem, shortAddr, for
                   <div style={walletLabelStyle}>Wallet Address</div>
                   <div style={walletAddressStyle}>{account}</div>
                   <div style={authBadgeStyle}>
-                    {isAuthorized ? '✓ Authorized Issuer' : 'Not Authorized'}
+                    {!contract ? 'Contract Unavailable' : (isAuthorized ? '✓ Authorized Issuer' : 'Not Authorized')}
                   </div>
                 </div>
               </div>

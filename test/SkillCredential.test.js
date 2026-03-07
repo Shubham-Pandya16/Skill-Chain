@@ -50,10 +50,10 @@ contract("SkillCredential", (accounts) => {
       { from: issuer1 }
     );
     
-    const [isValid, skillName, recipient] = await skillCredential.verifyCredential(1);
-    assert.equal(isValid, true, "Credential should be valid");
-    assert.equal(skillName, "Solidity Development", "Skill name should match");
-    assert.equal(recipient, student1, "Recipient should match");
+    const verification = await skillCredential.verifyCredential(1);
+    assert.equal(verification[0], true, "Credential should be valid");
+    assert.equal(verification[1], "Solidity Development", "Skill name should match");
+    assert.equal(verification[2], student1, "Recipient should match");
   });
 
   it("should get credentials for a recipient", async () => {
@@ -85,8 +85,8 @@ contract("SkillCredential", (accounts) => {
     );
     
     await skillCredential.revokeCredential(1, { from: issuer1 });
-    const [isValid] = await skillCredential.verifyCredential(1);
-    assert.equal(isValid, false, "Credential should be revoked");
+    const verification = await skillCredential.verifyCredential(1);
+    assert.equal(verification[0], false, "Credential should be revoked");
   });
 
   it("should reissue a credential", async () => {
@@ -108,12 +108,12 @@ contract("SkillCredential", (accounts) => {
     
     assert.ok(tx.receipt.transactionHash);
     
-    const [isValidOld] = await skillCredential.verifyCredential(1);
-    const [isValidNew, skillName] = await skillCredential.verifyCredential(2);
-    
-    assert.equal(isValidOld, false, "Old credential should be revoked");
-    assert.equal(isValidNew, true, "New credential should be valid");
-    assert.equal(skillName, "Advanced Solidity", "New skill name should be updated");
+    const oldVerification = await skillCredential.verifyCredential(1);
+    const newVerification = await skillCredential.verifyCredential(2);
+
+    assert.equal(oldVerification[0], false, "Old credential should be revoked");
+    assert.equal(newVerification[0], true, "New credential should be valid");
+    assert.equal(newVerification[1], "Advanced Solidity", "New skill name should be updated");
   });
 
   it("unauthorized wallet cannot issue credentials", async () => {

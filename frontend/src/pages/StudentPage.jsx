@@ -1,98 +1,102 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { ethers } from 'ethers';
 import QRCode from 'qrcode.react';
 
-function StudentPage({ account, contract, onConnect, designSystem, shortAddr, formatDate, showToast }) {
+function StudentPage({ account, contract, localCredentials = [], onConnect, designSystem, shortAddr, formatDate, showToast }) {
   const [credentials, setCredentials] = useState([]);
+  const [walletInput, setWalletInput] = useState('');
+  const [activeWalletId, setActiveWalletId] = useState('');
+  const [isLoadingPortfolio, setIsLoadingPortfolio] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
   const [selectedCred, setSelectedCred] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
 
-  const mockStudentCreds = [
-    {
-      id: 1n,
-      skillName: 'Solidity Smart Contract Development',
-      issuerName: 'MIT OpenCourseWare',
-      issuer: '0xABC1230000000000000000000000000000000001',
-      recipient: account || '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1700000000n,
-      isValid: true,
-    },
-    {
-      id: 3n,
-      skillName: 'Python for Data Science',
-      issuerName: 'Coursera',
-      issuer: '0xABC1230000000000000000000000000000000002',
-      recipient: account || '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1720000000n,
-      isValid: true,
-    },
-    {
-      id: 5n,
-      skillName: 'Machine Learning Fundamentals',
-      issuerName: 'Stanford Online',
-      issuer: '0xABC1230000000000000000000000000000000003',
-      recipient: account || '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1730000000n,
-      isValid: false,
-    },
-    {
-      id: 6n,
-      skillName: 'Web3 Frontend Development',
-      issuerName: 'IIT Bombay',
-      issuer: '0xABC1230000000000000000000000000000000001',
-      recipient: account || '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1740000000n,
-      isValid: true,
-    },
-    {
-      id: 7n,
-      skillName: 'Blockchain Architecture',
-      issuerName: 'MIT OpenCourseWare',
-      issuer: '0xABC1230000000000000000000000000000000001',
-      recipient: account || '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1750000000n,
-      isValid: true,
-    },
-  ];
+  const loadCredentialsForWallet = useCallback(async (walletId, options = { silent: false }) => {
+    const targetWalletId = String(walletId || '').trim();
 
-  useEffect(() => {
-    if (!contract || !account) {
-      setCredentials(mockStudentCreds);
+    if (!targetWalletId) {
+      if (!options.silent) {
+        showToast('Please enter student wallet ID', 'error');
+      }
+      setCredentials([]);
       return;
     }
 
-    const loadCredentials = async () => {
-      try {
-        const credIds = await contract.getCredentials(account);
-        const creds = [];
-
-        for (const id of credIds) {
-          try {
-            const cred = await contract.credentials(id);
-            creds.push({
-              id: cred[0],
-              skillName: cred[1],
-              issuerName: cred[2],
-              issuer: cred[3],
-              recipient: cred[4],
-              issuedAt: cred[5],
-              isValid: cred[6],
-            });
-          } catch (error) {
-            console.error('Error loading credential:', error);
-          }
-        }
-
-        setCredentials(creds);
-      } catch (error) {
-        console.error('Error loading credentials:', error);
+    if (!ethers.isAddress(targetWalletId)) {
+      if (!options.silent) {
+        showToast('Please enter a valid wallet address', 'error');
       }
-    };
+      return;
+    }
 
-    loadCredentials();
-  }, [contract, account]);
+    setIsLoadingPortfolio(true);
+
+    const normalizedWallet = targetWalletId.toLowerCase();
+    const localForWallet = localCredentials.filter(
+      (cred) => String(cred.recipient).toLowerCase() === normalizedWallet
+    );
+
+    try {
+      if (!contract) {
+        setCredentials(localForWallet);
+        setActiveWalletId(targetWalletId);
+        return;
+      }
+
+      const credIds = await contract.getCredentials(targetWalletId);
+      const onChainCreds = [];
+
+      for (const id of credIds) {
+        try {
+          const cred = await contract.credentials(id);
+          onChainCreds.push({
+            id: cred[0],
+            skillName: cred[1],
+            issuerName: cred[2],
+            issuer: cred[3],
+            recipient: cred[4],
+            issuedAt: cred[5],
+            isValid: cred[6],
+          });
+        } catch (error) {
+          console.error('Error loading credential:', error);
+        }
+      }
+
+      const mergedMap = new Map();
+      [...onChainCreds, ...localForWallet].forEach((cred) => {
+        mergedMap.set(Number(cred.id), cred);
+      });
+
+      setCredentials(Array.from(mergedMap.values()));
+      setActiveWalletId(targetWalletId);
+    } catch (error) {
+      console.error('Error loading credentials:', error);
+      setCredentials(localForWallet);
+      setActiveWalletId(targetWalletId);
+    } finally {
+      setIsLoadingPortfolio(false);
+    }
+  }, [contract, localCredentials, showToast]);
+
+  useEffect(() => {
+    if (account && !walletInput && !activeWalletId) {
+      setWalletInput(account);
+      setActiveWalletId(account);
+    }
+  }, [account, activeWalletId, walletInput]);
+
+  useEffect(() => {
+    if (activeWalletId) {
+      loadCredentialsForWallet(activeWalletId, { silent: true });
+    }
+  }, [activeWalletId, loadCredentialsForWallet, localCredentials, contract]);
+
+  const handleLoadPortfolio = () => {
+    loadCredentialsForWallet(walletInput, { silent: false });
+  };
 
   const filteredAndSortedCreds = useMemo(() => {
     let filtered = credentials.filter((cred) => {
@@ -149,15 +153,6 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
     marginTop: '16px',
   };
 
-  const notConnectedStyle = {
-    background: designSystem.colors.navyLight,
-    border: `1px solid ${designSystem.colors.border}`,
-    borderRadius: '12px',
-    padding: '60px 40px',
-    textAlign: 'center',
-    marginBottom: '40px',
-  };
-
   const connectButtonStyle = {
     background: `linear-gradient(135deg, ${designSystem.colors.gold}, #A87C28)`,
     color: designSystem.colors.navy,
@@ -167,18 +162,50 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
     fontWeight: 700,
     cursor: 'pointer',
     fontSize: '14px',
-    marginTop: '16px',
+    minWidth: '170px',
+  };
+
+  const secondaryButtonStyle = {
+    background: 'transparent',
+    color: designSystem.colors.gold,
+    border: `1px solid ${designSystem.colors.border}`,
+    padding: '12px 18px',
+    borderRadius: '8px',
+    fontWeight: 600,
+    cursor: 'pointer',
+    fontSize: '13px',
   };
 
   const walletStripStyle = {
     background: designSystem.colors.navyLight,
     border: `1px solid ${designSystem.colors.border}`,
     borderRadius: '8px',
-    padding: '12px 16px',
+    padding: '16px',
     marginBottom: '24px',
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-end',
+    gap: '14px',
+    flexWrap: 'wrap',
+  };
+
+  const walletInputStyle = {
+    width: '100%',
+    background: designSystem.colors.navyMid,
+    border: `1px solid ${designSystem.colors.border}`,
+    borderRadius: '8px',
+    color: designSystem.colors.white,
+    padding: '11px 14px',
+    fontSize: '14px',
+    fontFamily: "'DM Mono', monospace",
+    marginTop: '8px',
+    boxSizing: 'border-box',
+  };
+
+  const walletActionsStyle = {
+    display: 'flex',
+    gap: '10px',
+    flexWrap: 'wrap',
   };
 
   const walletLabelStyle = {
@@ -187,12 +214,6 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
     color: designSystem.colors.muted,
     textTransform: 'uppercase',
     letterSpacing: '0.5px',
-  };
-
-  const walletAddressStyle = {
-    fontSize: '14px',
-    fontFamily: "'DM Mono', monospace",
-    color: designSystem.colors.gold,
   };
 
   const statsBarStyle = {
@@ -460,44 +481,54 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
     <div>
       <div style={headerStyle}>
         <h1 style={titleStyle}>My Certificate Portfolio</h1>
-        <p style={subtitleStyle}>All credentials issued to your wallet — verified on the Ethereum blockchain</p>
+        <p style={subtitleStyle}>Enter student wallet ID to view all certificates with matching recipient address</p>
         <div style={accentLineStyle} />
       </div>
 
-      {!account ? (
-        <div style={notConnectedStyle}>
-          <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔌</div>
-          <h3 style={titleStyle}>Connect Your Wallet</h3>
-          <p style={{ color: designSystem.colors.muted, marginBottom: '20px' }}>
-            Connect your MetaMask wallet to view all certificates issued to you
-          </p>
-          <button
-            style={connectButtonStyle}
-            onClick={onConnect}
-            onMouseEnter={(e) => {
-              e.target.style.opacity = '0.9';
-              e.target.style.transform = 'scale(1.05)';
-            }}
-            onMouseLeave={(e) => {
-              e.target.style.opacity = '1';
-              e.target.style.transform = 'scale(1)';
-            }}
-          >
-            Connect MetaMask
-          </button>
-        </div>
-      ) : (
-        <>
-          {/* Wallet Strip */}
-          <div style={walletStripStyle}>
-            <div>
-              <div style={walletLabelStyle}>Your Wallet</div>
-              <div style={walletAddressStyle}>{account}</div>
-            </div>
-            <div style={{ fontSize: '12px', color: designSystem.colors.muted }}>
-              Updated just now
-            </div>
+      <>
+        {/* Wallet Lookup */}
+        <div style={walletStripStyle}>
+          <div style={{ flex: 1, minWidth: '280px' }}>
+            <div style={walletLabelStyle}>Student Wallet ID</div>
+            <input
+              type="text"
+              style={walletInputStyle}
+              placeholder="Enter recipient wallet address (0x...)"
+              value={walletInput}
+              onChange={(e) => setWalletInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleLoadPortfolio();
+                }
+              }}
+            />
           </div>
+          <div style={walletActionsStyle}>
+            <button
+              style={{
+                ...connectButtonStyle,
+                opacity: isLoadingPortfolio ? 0.7 : 1,
+                cursor: isLoadingPortfolio ? 'not-allowed' : 'pointer',
+              }}
+              onClick={handleLoadPortfolio}
+              disabled={isLoadingPortfolio}
+            >
+              {isLoadingPortfolio ? 'Loading...' : 'View Certificates'}
+            </button>
+            <button
+              style={secondaryButtonStyle}
+              onClick={onConnect}
+            >
+              Connect Wallet
+            </button>
+          </div>
+        </div>
+
+        <div style={{ ...resultsCountStyle, marginBottom: '14px' }}>
+          {activeWalletId
+            ? `Showing certificates for recipient: ${activeWalletId}`
+            : 'Enter a student wallet ID and click View Certificates.'}
+        </div>
 
           {/* Stats Bar */}
           <div style={statsBarStyle}>
@@ -566,11 +597,13 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
             <div style={emptyStateStyle}>
               <div style={emptyEmojiStyle}>📭</div>
               <h3 style={{ color: designSystem.colors.white, marginBottom: '8px' }}>
-                {searchTerm ? 'No certificates match your search' : 'No certificates yet'}
+                {!activeWalletId
+                  ? 'Enter a wallet ID to view certificates'
+                  : (searchTerm ? 'No certificates match your search' : 'No certificates found for this wallet')}
               </h3>
-              {!searchTerm && (
+              {!searchTerm && activeWalletId && (
                 <p style={{ fontSize: '14px' }}>
-                  Once institutions issue credentials to your wallet, they'll appear here.
+                  Certificates with matching recipient wallet will appear here.
                 </p>
               )}
             </div>
@@ -685,7 +718,7 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
                     <span style={detailValueStyle}>{shortAddr(selectedCred.issuer)}</span>
                   </div>
                   <div style={modalDetailRowStyle}>
-                    <span style={detailLabelStyle}>Your Wallet</span>
+                    <span style={detailLabelStyle}>Recipient Wallet</span>
                     <span style={detailValueStyle}>{shortAddr(selectedCred.recipient)}</span>
                   </div>
                   <div style={modalDetailRowStyle}>
@@ -706,8 +739,7 @@ function StudentPage({ account, contract, onConnect, designSystem, shortAddr, fo
               </div>
             </div>
           )}
-        </>
-      )}
+      </>
     </div>
   );
 }

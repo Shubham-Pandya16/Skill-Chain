@@ -1,90 +1,76 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import QRCode from 'qrcode.react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 
-function VerifyPage({ contract, allCredentials, designSystem, shortAddr, formatDate, showToast }) {
+function VerifyPage({ contract, allCredentials, onVerificationComplete, designSystem, shortAddr, formatDate, showToast }) {
   const [verifyId, setVerifyId] = useState('');
   const [verificationResult, setVerificationResult] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('all');
 
-  const mockAllCredentials = [
-    {
-      id: 1n,
-      skillName: 'Solidity Development',
-      issuerName: 'MIT',
-      issuer: '0xABC1230000000000000000000000000000000001',
-      recipient: '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1700000000n,
-      isValid: true,
-    },
-    {
-      id: 2n,
-      skillName: 'Web3 Frontend Development',
-      issuerName: 'IIT Bombay',
-      issuer: '0xABC1230000000000000000000000000000000002',
-      recipient: '0xDEF4560000000000000000000000000000000002',
-      issuedAt: 1710000000n,
-      isValid: false,
-    },
-    {
-      id: 3n,
-      skillName: 'Python for Data Science',
-      issuerName: 'Coursera',
-      issuer: '0xABC1230000000000000000000000000000000001',
-      recipient: '0xDEF4560000000000000000000000000000000003',
-      issuedAt: 1720000000n,
-      isValid: true,
-    },
-    {
-      id: 4n,
-      skillName: 'Machine Learning Basics',
-      issuerName: 'Stanford Online',
-      issuer: '0xABC1230000000000000000000000000000000003',
-      recipient: '0xDEF4560000000000000000000000000000000001',
-      issuedAt: 1730000000n,
-      isValid: true,
-    },
-  ];
+  const displayCredentials = allCredentials;
 
-  const displayCredentials = allCredentials.length > 0 ? allCredentials : mockAllCredentials;
+  const setVerificationFromCredential = useCallback((cred, id) => {
+    const verifiedCredential = {
+      id: Number(id),
+      isValid: cred.isValid,
+      skillName: cred.skillName,
+      recipient: cred.recipient,
+      issuerName: cred.issuerName,
+      issuer: cred.issuer,
+      issuedAt: cred.issuedAt,
+    };
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const credId = params.get('id');
-    if (credId) {
-      setVerifyId(credId);
-      handleVerify(credId);
+    setVerificationResult({
+      isValid: cred.isValid,
+      skillName: cred.skillName,
+      recipient: cred.recipient,
+      issuerName: cred.issuerName,
+      issuer: cred.issuer,
+      issuedAt: cred.issuedAt,
+    });
+
+    if (typeof onVerificationComplete === 'function') {
+      onVerificationComplete(verifiedCredential);
     }
-  }, []);
 
-  const handleVerify = async (id) => {
+    setVerifyId(String(id));
+  }, [onVerificationComplete]);
+
+  const handleVerify = useCallback(async (id) => {
     if (!id) {
       showToast('Please enter a credential ID', 'error');
       return;
     }
 
+    const localMatch = displayCredentials.find((c) => Number(c.id) === Number(id));
+
     setIsLoading(true);
     try {
-      if (!contract) {
-        // Use mock data
-        const found = displayCredentials.find((c) => Number(c.id) === Number(id));
-        if (found) {
-          setVerificationResult({
-            isValid: found.isValid,
-            skillName: found.skillName,
-            recipient: found.recipient,
-            issuerName: found.issuerName,
-            issuer: found.issuer,
-            issuedAt: found.issuedAt,
-          });
-        } else {
-          setVerificationResult(null);
-          showToast('Credential not found', 'error');
+      // Local records can be verified without chain calls.
+      if (!contract || localMatch?.source === 'local') {
+        if (localMatch) {
+          setVerificationFromCredential(localMatch, id);
+          return;
         }
-      } else {
+
+        setVerificationResult(null);
+        showToast('Credential not found', 'error');
+        return;
+      }
+
+      if (contract) {
         const [isValid, skillName, recipient] = await contract.verifyCredential(id);
         const fullCred = await contract.credentials(id);
+
+        const verifiedCredential = {
+          id: Number(id),
+          isValid,
+          skillName,
+          recipient,
+          issuerName: fullCred[2],
+          issuer: fullCred[3],
+          issuedAt: fullCred[5],
+        };
 
         setVerificationResult({
           isValid,
@@ -94,15 +80,33 @@ function VerifyPage({ contract, allCredentials, designSystem, shortAddr, formatD
           issuer: fullCred[3],
           issuedAt: fullCred[5],
         });
+
+        if (typeof onVerificationComplete === 'function') {
+          onVerificationComplete(verifiedCredential);
+        }
       }
     } catch (error) {
       console.error('Error verifying credential:', error);
-      setVerificationResult(null);
-      showToast('Credential not found or invalid ID', 'error');
+
+      if (localMatch) {
+        setVerificationFromCredential(localMatch, id);
+      } else {
+        setVerificationResult(null);
+        showToast('Credential not found or invalid ID', 'error');
+      }
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [contract, displayCredentials, onVerificationComplete, setVerificationFromCredential, showToast]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const credId = params.get('id');
+    if (credId) {
+      setVerifyId(credId);
+      handleVerify(credId);
+    }
+  }, [handleVerify]);
 
   const filteredResults = useMemo(() => {
     let filtered = displayCredentials.filter((cred) => {
